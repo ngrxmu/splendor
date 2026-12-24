@@ -39,6 +39,18 @@
       .replace(/"/g, '&quot;');
   }
 
+  function getOpyStatsBinding(p) {
+    if (!p || p.isBot || !p.opyUsername) {
+      return { cls: '', attrs: '', hint: '' };
+    }
+    const cleanName = String(p.name || p.opyUsername).replace(/\(AI托管中\)$/, '');
+    return {
+      cls: ' opy-ps-clickable',
+      attrs: ` data-opy-username="${esc(p.opyUsername)}" data-opy-name="${esc(cleanName)}" title="点击查看 ${esc(cleanName)} 的 OpenPlayYard 各游戏胜率"`,
+      hint: ' <span class="opy-stat-hint" aria-hidden="true">📊</span>'
+    };
+  }
+
   function getClientId() {
     let id = localStorage.getItem('splendor_client_id');
     if (!id) {
@@ -457,19 +469,28 @@
     if (act.nobleVisited) {
       window.SplendorAudio.playNoble();
       showBanner(`👑 贵族「${act.nobleVisited.name}」拜访了 ${act.playerName}（+3★）`);
-      window.SplendorVfx.burst(window.innerWidth / 2, window.innerHeight * 0.25, 'gold', 38);
+      if (window.SplendorVfx.nobleArrival) {
+        window.SplendorVfx.nobleArrival(window.innerWidth / 2, window.innerHeight * 0.24);
+      } else {
+        window.SplendorVfx.burst(window.innerWidth / 2, window.innerHeight * 0.25, 'gold', 38);
+      }
       return;
     }
     if (act.type === 'BUY_CARD') {
       const pts = act.card?.points || 0;
+      const lvl = act.card?.level || 1;
       window.SplendorAudio.playBuyCard(pts);
-      if (pts >= 2) {
-        window.SplendorVfx.burst(window.innerWidth / 2, window.innerHeight * 0.42, act.card.bonus, 28);
+      if (pts >= 2 || lvl >= 2) {
+        window.SplendorVfx.burst(window.innerWidth / 2, window.innerHeight * 0.42, act.card.bonus, 30, true);
+      } else {
+        window.SplendorVfx.burst(window.innerWidth / 2, window.innerHeight * 0.45, act.card?.bonus || 'gold', 14, false);
       }
     } else if (act.type === 'TAKE_GEMS') {
       window.SplendorAudio.playTakeGems();
     } else if (act.type === 'RESERVE_CARD') {
       window.SplendorAudio.playReserve();
+    } else if (act.type === 'DISCARD_GEMS') {
+      window.SplendorAudio.playDiscard?.();
     }
   }
 
@@ -570,19 +591,20 @@
         const isMe = p.id === state.clientId;
         const pIsHost = p.id === room.hostId;
         const initial = (p.name || '?').slice(0, 1).toUpperCase();
+        const opy = getOpyStatsBinding(p);
         slots.push(`
-          <div class="seat-card">
+          <div class="seat-card${opy.cls}"${opy.attrs}>
             <div class="seat-left">
               <div class="avatar-dot" style="background:${esc(p.avatarColor)}">${esc(initial)}</div>
               <div style="min-width:0">
-                <div class="seat-name">${esc(p.name)} ${isMe ? '(你)' : ''}</div>
+                <div class="seat-name">${esc(p.name)} ${isMe ? '(你)' : ''}${opy.hint}</div>
                 <div class="seat-meta">
                   ${pIsHost ? '<span>👑 房主</span>' : ''}
                   ${p.isBot ? '<span>🤖 AI 机器人</span>' : p.online ? '<span style="color:#6ee7b7">● 在线</span>' : '<span style="color:#fca5a5">● 断线中</span>'}
                 </div>
               </div>
             </div>
-            ${isHost && !isMe ? `<button class="btn btn-danger-ghost btn-sm" data-kick-id="${esc(p.id)}">移除</button>` : ''}
+            ${isHost && !isMe ? `<button class="btn btn-danger-ghost btn-sm" data-opy-ignore="1" data-kick-id="${esc(p.id)}">移除</button>` : ''}
           </div>
         `);
       }
@@ -677,9 +699,10 @@
     $('turnOrder').innerHTML = game.players.map((p, i) => {
       const current = i === index;
       const status = current ? '行动中' : i < index ? '已行动' : '待行动';
-      return `<li class="${current ? 'current' : ''}">
+      const opy = getOpyStatsBinding(p);
+      return `<li class="${current ? 'current' : ''}${opy.cls}"${opy.attrs}>
         <span class="order-position">${i + 1}</span>
-        <span class="order-name">${esc(p.name)}${p.id === state.clientId ? '（你）' : p.isBot ? ' · AI' : ''}</span>
+        <span class="order-name">${esc(p.name)}${p.id === state.clientId ? '（你）' : p.isBot ? ' · AI' : ''}${opy.hint}</span>
         <span class="order-state">${status}</span>
       </li>`;
     }).join('');
@@ -885,7 +908,11 @@
     if (distinct.length === gems.length) {
       const target = Math.min(3, availColors.length);
       if (gems.length === target) {
-        return { valid: true, hint: `已选 ${target} 枚宝石` };
+        const canStillDouble = target === 1 && (game.bank[gems[0]] || 0) >= 4;
+        return {
+          valid: true,
+          hint: canStillDouble ? `已选 1 枚宝石（再点一次可拿 2 枚同色）` : `已选 ${target} 枚宝石`
+        };
       }
       const extraDouble = gems.length === 1 && (game.bank[gems[0]] || 0) >= 4
         ? `，或再点一次拿同色`
@@ -1006,8 +1033,12 @@
         reservedSlots.push(`<div class="reserved-empty-slot">预留槽 ${i + 1}</div>`);
       } else {
         const payInfo = computeClientPayment(me, card);
-        const affCls = game.status === 'playing' && payInfo.affordable
+        const isAfford = game.status === 'playing' && payInfo.affordable;
+        const affCls = isAfford
           ? (payInfo.goldNeeded > 0 ? 'affordable-gold' : 'affordable')
+          : '';
+        const affBadge = isAfford
+          ? `<span class="reserved-buy-badge ${payInfo.goldNeeded > 0 ? 'gold' : ''}">${payInfo.goldNeeded > 0 ? `需${payInfo.goldNeeded}金` : '可买'}</span>`
           : '';
         const costs = GEM_COLORS.map((c) => {
           const n = card.cost[c] || 0;
@@ -1025,18 +1056,19 @@
               <strong style="font-size:15px">${card.points > 0 ? `${card.points}★` : '0★'}</strong>
               ${gemIconHTML(card.bonus, 'xs')}
             </div>
-            <div class="reserved-costs">${costs}</div>
+            <div class="reserved-costs">${costs}${affBadge}</div>
             ${card.fromDeck ? `<span class="blind-tag">盲留</span>` : ''}
           </button>
         `);
       }
     }
 
+    const myOpy = getOpyStatsBinding(me);
     el.innerHTML = `
       <div class="tableau-head">
-        <div class="player-id-group">
+        <div class="player-id-group${myOpy.cls}"${myOpy.attrs}>
           <div class="avatar-dot" style="background:${esc(me.avatarColor)}">${esc(me.name.slice(0, 1).toUpperCase())}</div>
-          <div class="player-name" title="${esc(me.name)}">${esc(me.name)}</div>
+          <div class="player-name" title="${esc(me.name)}">${esc(me.name)}${myOpy.hint}</div>
           <span class="me-badge">我的商行</span>
           ${me.seatIndex === 0 ? `<span class="first-player-badge" title="本局起始玩家（最后一轮会在其前一位玩家行动后结束）">🚩 先手</span>` : ''}
         </div>
@@ -1108,12 +1140,13 @@
           }).join('')}</div>`
         : '';
 
+      const opy = getOpyStatsBinding(p);
       return `
         <div class="opp-card ${isTurn ? 'active-turn' : ''}">
           <div class="opp-head">
-            <div class="player-id-group">
+            <div class="player-id-group${opy.cls}"${opy.attrs}>
               <div class="avatar-dot" style="background:${esc(p.avatarColor)}">${esc(p.name.slice(0, 1).toUpperCase())}</div>
-              <div class="player-name" title="${esc(p.name)}">${esc(p.name)} ${statusBadge}</div>
+              <div class="player-name" title="${esc(p.name)}">${esc(p.name)} ${statusBadge}${opy.hint}</div>
               ${p.seatIndex === 0 ? `<span class="first-player-badge" title="本局起始玩家">🚩 先手</span>` : ''}
             </div>
             <div class="opp-meta">
@@ -1411,18 +1444,21 @@
       const medals = ['🥇', '🥈', '🥉', '4️⃣'];
       const result = { recorded: '已计入胜率', solo: '仅一名真人，本局不计入胜率', error: '本局战绩保存失败' };
       $('settlementStatsText').textContent = [`共 ${game.round} 轮`, result[room.statsStatus]].filter(Boolean).join(' · ');
-      $('rankingsList').innerHTML = game.rankings.map((r, i) => `
-        <div class="rank-row ${r.isWinner ? 'winner' : ''}">
+      $('rankingsList').innerHTML = game.rankings.map((r) => {
+        const opy = getOpyStatsBinding(r);
+        return `
+        <div class="rank-row ${r.isWinner ? 'winner' : ''}${opy.cls}"${opy.attrs}>
           <div class="rank-left">
             <span class="rank-medal">${medals[r.rank - 1] || `${r.rank}`}</span>
             <div>
-              <div class="rank-name">${esc(r.name)} ${r.id === state.clientId ? '(你)' : ''}</div>
+              <div class="rank-name">${esc(r.name)} ${r.id === state.clientId ? '(你)' : ''}${opy.hint}</div>
               <div class="rank-detail">发展卡 ${r.cardCount} 张 · 贵族 ${r.nobleCount} 位 · 剩余筹码 ${r.tokenCount} 枚</div>
             </div>
           </div>
           <div class="rank-vp">${r.points} ★</div>
         </div>
-      `).join('');
+      `;
+      }).join('');
 
       const isHost = room.hostId === state.clientId;
       $('rematchBtn').classList.toggle('hidden', !isHost);
@@ -1811,9 +1847,25 @@
           $('statsModal').classList.add('hidden');
           return;
         }
-        $('orderModal').classList.add('hidden');
-        $('cardModal').classList.add('hidden');
-        $('rulesModal').classList.add('hidden');
+        const closableModals = ['cardModal', 'orderModal', 'rulesModal'];
+        let closedAny = false;
+        for (const id of closableModals) {
+          const el = $(id);
+          if (el && !el.classList.contains('hidden')) {
+            el.classList.add('hidden');
+            closedAny = true;
+          }
+        }
+        if (closedAny) return;
+        if ($('sideFeedPanel')?.classList.contains('drawer-open')) {
+          setMobileDrawer(false);
+          return;
+        }
+        if (state.selectedGems.length > 0 && state.game) {
+          state.selectedGems = [];
+          window.SplendorAudio.playChipClick(0);
+          renderBank(state.game);
+        }
       }
     });
   }

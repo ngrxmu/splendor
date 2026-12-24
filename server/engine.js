@@ -59,6 +59,7 @@ function createGameState(roomPlayers) {
     ordered.push({
       id: p.id,
       name: p.name,
+      opyUsername: p.isBot ? '' : (p.username || p.opyUsername || ''),
       isBot: !!p.isBot,
       avatarColor: p.avatarColor,
       seatIndex: i,
@@ -216,6 +217,7 @@ function handleAction(game, playerId, action) {
       return { ok: false, error: `你的筹码超过 10 枚，请先弃置 ${game.pendingAction.count} 枚筹码` };
     }
     const discard = action.gems || {};
+    const cleanDiscard = createEmptyTokens();
     let sum = 0;
     for (const c of ALL_TOKENS) {
       const n = Number(discard[c] || 0);
@@ -225,6 +227,7 @@ function handleAction(game, playerId, action) {
       if (n > (player.tokens[c] || 0)) {
         return { ok: false, error: `${GEM_META[c].name}数量不足，无法弃置` };
       }
+      cleanDiscard[c] = n;
       sum += n;
     }
     if (sum !== game.pendingAction.count) {
@@ -232,7 +235,7 @@ function handleAction(game, playerId, action) {
     }
 
     for (const c of ALL_TOKENS) {
-      const n = Number(discard[c] || 0);
+      const n = cleanDiscard[c];
       if (n > 0) {
         player.tokens[c] -= n;
         game.bank[c] += n;
@@ -240,13 +243,13 @@ function handleAction(game, playerId, action) {
     }
 
     game.pendingAction = null;
-    pushLog(game, `${player.name} 弃置了 ${formatGemsSummary(discard)}`, 'discard');
+    pushLog(game, `${player.name} 弃置了 ${formatGemsSummary(cleanDiscard)}`, 'discard');
     game.lastAction = {
       seq: ++game.turnSeq,
       playerId: player.id,
       playerName: player.name,
       type: 'DISCARD_GEMS',
-      discard
+      discard: cleanDiscard
     };
 
     return proceedAfterMainAction(game, player);
@@ -586,6 +589,8 @@ function computeRankings(game) {
     .map((p) => ({
       id: p.id,
       name: p.name,
+      opyUsername: p.opyUsername || '',
+      isBot: !!p.isBot,
       avatarColor: p.avatarColor,
       points: p.points,
       cardCount: p.cards.length,
@@ -652,6 +657,7 @@ function buildClientView(game, viewerId) {
     players: game.players.map((p) => ({
       id: p.id,
       name: p.name,
+      opyUsername: p.opyUsername || '',
       isBot: p.isBot,
       avatarColor: p.avatarColor,
       seatIndex: p.seatIndex,
@@ -723,8 +729,31 @@ function decideBotAction(game) {
     return { type: 'DISCARD_GEMS', gems: discard };
   }
 
-  // 2. 多贵族来访选择
+  // 2. 多贵族来访选择：优先选择对手最接近达标的贵族以阻断对手
   if (game.pendingAction && game.pendingAction.type === 'CHOOSE_NOBLE') {
+    const candidates = game.pendingAction.nobleIds
+      .map((id) => game.nobles.find((n) => n.id === id))
+      .filter(Boolean);
+    if (candidates.length > 1) {
+      let bestId = candidates[0].id;
+      let highestThreat = -1;
+      for (const noble of candidates) {
+        let threat = 0;
+        for (const opp of game.players) {
+          if (opp.id === player.id) continue;
+          let missing = 0;
+          for (const c of GEM_COLORS) {
+            missing += Math.max(0, (noble.requirements[c] || 0) - (opp.bonuses[c] || 0));
+          }
+          threat = Math.max(threat, 20 - missing);
+        }
+        if (threat > highestThreat) {
+          highestThreat = threat;
+          bestId = noble.id;
+        }
+      }
+      return { type: 'CHOOSE_NOBLE', nobleId: bestId };
+    }
     return { type: 'CHOOSE_NOBLE', nobleId: game.pendingAction.nobleIds[0] };
   }
 

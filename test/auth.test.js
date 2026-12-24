@@ -116,6 +116,7 @@ async function run() {
     assert.ok(roomMsg, 'Expected ROOM_STATE after CREATE_ROOM');
     assert.strictEqual(roomMsg.room.hostId, parsed.clientId);
     assert.strictEqual(roomMsg.room.players[0].name, nick);
+    assert.strictEqual(roomMsg.room.players[0].opyUsername, 'ngr');
     assert.strictEqual('userId' in roomMsg.room.players[0], false, 'Private userId must not leak in room broadcasts');
     const roomCode = roomMsg.room.code;
 
@@ -135,6 +136,7 @@ async function run() {
     assert.ok(p2Room, 'Expected ROOM_STATE after JOIN_ROOM');
     assert.strictEqual(p2Room.room.players.length, 2);
     assert.strictEqual(p2Room.room.players[1].name, '威尼斯宝石大商');
+    assert.strictEqual(p2Room.room.players[1].opyUsername, 'venice');
     assert.strictEqual('userId' in p2Room.room.players[1], false, 'Private userId must not leak in room broadcasts');
 
     // Second device with same OpenPlayYard account (different forged clientId) reclaims seat

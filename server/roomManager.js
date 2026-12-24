@@ -7,7 +7,39 @@
  * - 兜底 1 分钟定时扫描 + 最大活跃房间上限保护 + 大厅列表实时同步
  */
 
+const http = require('http');
 const { createGameState, handleAction, buildClientView, decideBotAction } = require('./engine');
+
+function reportOpenPlayYardMatch(payload) {
+  const endpoint = process.env.OPY_INTERNAL_URL || 'http://127.0.0.1:8080/api/internal/match-result';
+  if (!endpoint || process.env.OPY_DISABLE_REPORT === '1') return;
+  try {
+    const url = new URL(endpoint);
+    const body = JSON.stringify(payload);
+    const req = http.request(
+      {
+        hostname: url.hostname,
+        port: url.port || 80,
+        path: url.pathname + url.search,
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Content-Length': Buffer.byteLength(body)
+        },
+        timeout: 2500
+      },
+      (res) => {
+        res.resume();
+      }
+    );
+    req.on('error', () => {});
+    req.on('timeout', () => req.destroy());
+    req.write(body);
+    req.end();
+  } catch {
+    // Non-blocking best-effort stats report
+  }
+}
 
 const ROOM_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const AVATAR_COLORS = ['#f59e0b', '#38bdf8', '#ec4899', '#34d399'];
@@ -123,7 +155,13 @@ class RoomManager {
       }
     }
     if (identity && identity.userId) member.userId = identity.userId;
-    if (identity && identity.username) member.username = identity.username;
+    if (identity && identity.username) {
+      member.username = identity.username;
+      if (room.game) {
+        const gp = room.game.players.find((p) => p.id === member.id);
+        if (gp) gp.opyUsername = identity.username;
+      }
+    }
 
     this.resumeHumanMember(room, member, syncedName || undefined);
     this.broadcastRoom(room);
@@ -167,6 +205,7 @@ class RoomManager {
         if (!m || m.online || m.autoBot) return;
 
         m.autoBot = true;
+        room.aiParticipated = true;
         m.baseName = m.baseName || m.name;
         m.name = `${m.baseName}(AI托管中)`;
         if (room.game) {
@@ -300,7 +339,10 @@ class RoomManager {
       allOfflineTimer: null,
       disconnectTimers: new Map(),
       createdAt: Date.now(),
-      lastActiveAt: Date.now()
+      lastActiveAt: Date.now(),
+      aiParticipated: false,
+      matchStartedAt: null,
+      opyReported: false
     };
 
     this.rooms.set(code, room);
@@ -342,7 +384,13 @@ class RoomManager {
         }
       }
       if (identity?.userId) existing.userId = identity.userId;
-      if (identity?.username) existing.username = identity.username;
+      if (identity?.username) {
+        existing.username = identity.username;
+        if (room.game) {
+          const gp = room.game.players.find((p) => p.id === existing.id);
+          if (gp) gp.opyUsername = identity.username;
+        }
+      }
       this.resumeHumanMember(room, existing, name);
       this.clientRoom.set(clientId, code);
       this.broadcastRoom(room);
@@ -431,6 +479,7 @@ class RoomManager {
       }
 
       member.isBot = true;
+      room.aiParticipated = true;
       member.name = `${member.baseName || member.name}(托管)`;
       if (room.game) {
         const gp = room.game.players.find((p) => p.id === clientId);
@@ -514,6 +563,9 @@ class RoomManager {
 
     room.status = 'playing';
     room.game = createGameState(room.players);
+    room.aiParticipated = room.players.some((p) => p.isBot || p.autoBot);
+    room.matchStartedAt = Date.now();
+    room.opyReported = false;
     // 托管、离线和主动退出都会修改座位信息，统计以每局开局的真人为准。
     room.humansAtStart = room.players.filter(p => !p.isBot)
       .map(p => ({
@@ -542,6 +594,9 @@ class RoomManager {
     room.game = null;
     room.humansAtStart = null;
     room.statsStatus = null;
+    room.aiParticipated = false;
+    room.matchStartedAt = null;
+    room.opyReported = false;
     room.lastActiveAt = Date.now();
 
     // 清理上一局中途主动退出转托管的幽灵座位，恢复临时托管玩家名字
@@ -596,6 +651,33 @@ class RoomManager {
         } catch (err) {
           room.statsStatus = 'error';
           console.error('[Splendor] Failed to save win stats:', err.message);
+        }
+      }
+      if (!room.opyReported) {
+        room.opyReported = true;
+        const memberById = new Map(room.players.map((m) => [m.id, m]));
+        const hasAi = Boolean(room.aiParticipated) || room.players.some((p) => p.isBot || p.autoBot);
+        const humanMembers = room.players.filter((p) => !p.isBot && !p.autoBot);
+
+        // 仅向 OpenPlayYard 上报纯真人对局（零 AI 机器人、零中途 AI 托管、至少 2 名实名平台玩家）
+        if (!hasAi && humanMembers.length >= 2 && Array.isArray(room.game.rankings) && room.game.rankings.length >= 2) {
+          const opyPlayers = room.game.rankings.map((r) => {
+            const member = memberById.get(r.id);
+            return {
+              user_id: member?.userId || '',
+              is_winner: Boolean(r.isWinner),
+              score: Number(r.points) || 0,
+              is_bot: Boolean(r.isBot || member?.isBot || member?.autoBot)
+            };
+          });
+          if (opyPlayers.every((p) => !p.is_bot && /^\d+$/.test(String(p.user_id)))) {
+            reportOpenPlayYardMatch({
+              match_id: `splendor:${room.code}:${room.matchStartedAt || Date.now()}`,
+              game_slug: 'splendor',
+              has_ai: false,
+              players: opyPlayers
+            });
+          }
         }
       }
     }
@@ -686,6 +768,7 @@ class RoomManager {
           players: room.players.map((p) => ({
             id: p.id,
             name: p.name,
+            opyUsername: p.isBot ? '' : (p.username || ''),
             isBot: p.isBot,
             autoBot: !!p.autoBot,
             online: p.online,
@@ -750,4 +833,4 @@ function sanitizeName(name) {
     .slice(0, 32);
 }
 
-module.exports = { RoomManager };
+module.exports = { RoomManager, reportOpenPlayYardMatch };

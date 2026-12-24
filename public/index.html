@@ -1,0 +1,404 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>璀璨宝石 · Splendor 多人联机版</title>
+  <link rel="stylesheet" href="styles.css?v=20261224a" />
+</head>
+<body>
+  <!-- 氛围背景层 -->
+  <div class="bg-stage" aria-hidden="true"></div>
+  <canvas id="fxCanvas" class="fx-canvas" aria-hidden="true"></canvas>
+
+  <!-- 贵族来访 / 终局提示横幅 -->
+  <div id="bannerOverlay" class="banner-overlay" aria-live="polite"></div>
+
+  <!-- Toast 提示容器 -->
+  <div id="toastContainer" class="toast-container"></div>
+
+  <!-- ==================== 视图 1：联机大厅 ==================== -->
+  <div id="lobbyView" class="view">
+    <div class="lobby-shell">
+      <header class="lobby-header">
+        <a href="/" class="back-hub" id="backHubLink">← 返回 OpenPlayYard</a>
+        <div class="conn-badge" id="connBadge">
+          <span class="dot"></span>
+          <span class="text">连接服务器中...</span>
+        </div>
+      </header>
+
+      <div class="lobby-hero">
+        <div class="hero-gems" id="heroGems" aria-hidden="true"></div>
+        <h1>璀璨宝石 <span class="sub-en">SPLENDOR</span></h1>
+        <p class="hero-subtitle">2～4 人 · 收集宝石，购入发展卡，赢得贵族青睐</p>
+      </div>
+
+      <div class="lobby-grid">
+        <section class="panel lobby-card">
+          <h2>进入文艺复兴宝石沙龙</h2>
+          <div class="field">
+            <div class="field-label-row">
+              <label for="nicknameInput">你的商人昵称</label>
+              <span id="accountSyncBadge" class="account-sync-badge hidden"></span>
+            </div>
+            <input id="nicknameInput" type="text" maxlength="32" placeholder="输入昵称，例如：美第奇" autocomplete="off" />
+          </div>
+
+          <div class="lobby-actions">
+            <button id="createRoomBtn" class="btn btn-gold btn-lg">
+              <span>💎 创建新房间</span>
+            </button>
+            <button type="button" class="btn btn-ghost guide-open" data-guide aria-haspopup="dialog">教学模式</button>
+          </div>
+
+          <div class="divider"><span>或者通过邀请码加入</span></div>
+
+          <div class="join-row">
+            <input id="roomCodeInput" type="text" maxlength="6" placeholder="4位房间码，如 A7K9" autocomplete="off" />
+            <button id="joinRoomBtn" class="btn btn-secondary">加入房间</button>
+          </div>
+
+          <div class="lobby-tips">
+            <button id="openRulesFromLobby" class="link-btn">📖 30 秒规则速查</button>
+            <button type="button" class="link-btn" data-open-stats>胜率统计</button>
+          </div>
+        </section>
+
+        <section class="panel lobby-card">
+          <div class="panel-head-row">
+            <h2>当前活跃房间</h2>
+            <button id="refreshRoomsBtn" class="btn btn-ghost btn-sm">刷新</button>
+          </div>
+          <div id="roomListBox" class="room-list">
+            <div class="empty-hint">暂无公开房间。创建房间后，可以把邀请链接发给朋友。</div>
+          </div>
+        </section>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== 视图 2：房间等待室 ==================== -->
+  <div id="waitingView" class="view hidden">
+    <div class="waiting-shell">
+      <header class="lobby-header">
+        <button id="leaveWaitingBtn" class="btn btn-ghost btn-sm">← 退出房间</button>
+        <div class="room-code-pill" id="waitingCodePill" title="点击复制邀请链接">
+          房间码 <strong id="waitingRoomCode">----</strong>
+          <span class="copy-hint">复制链接</span>
+        </div>
+        <div class="conn-badge" id="waitingConnBadge">
+          <span class="dot"></span>
+          <span class="text">联机正常</span>
+        </div>
+      </header>
+
+      <div class="waiting-grid">
+        <section class="panel waiting-main">
+          <div class="panel-head-row">
+            <h2>等待玩家入座（<span id="waitingPlayerCount">1</span>/4）</h2>
+            <button id="copyInviteBtn" class="btn btn-secondary btn-sm">🔗 复制邀请链接</button>
+          </div>
+          <p class="waiting-sub">2～4 人对局，每色筹码分别有 4、5、7 枚。贵族比玩家多 1 位。</p>
+
+          <div id="waitingSeats" class="seats-grid"></div>
+          <div class="waiting-guide">
+            <button type="button" class="btn btn-ghost btn-sm guide-open" data-guide aria-haspopup="dialog">教学模式</button>
+            <span>独自练习，正式开局时自动返回。</span>
+          </div>
+
+          <div class="waiting-host-bar" id="waitingHostBar">
+            <button id="addBotBtn" class="btn btn-secondary">🤖 添加 AI 补位</button>
+            <button id="startGameBtn" class="btn btn-gold btn-lg">✨ 开始璀璨对局</button>
+          </div>
+          <div id="waitingGuestHint" class="guest-hint hidden">等待房主开始游戏...</div>
+        </section>
+
+        <section class="panel waiting-chat-panel">
+          <h2>沙龙聊天室</h2>
+          <div id="waitingChatList" class="chat-list"></div>
+          <form id="waitingChatForm" class="chat-form">
+            <input id="waitingChatInput" type="text" maxlength="120" placeholder="打个招呼，催房主开局..." autocomplete="off" />
+            <button type="submit" class="btn btn-secondary btn-sm">发送</button>
+          </form>
+        </section>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== 视图 3：正式对局桌台 ==================== -->
+  <div id="gameView" class="view hidden">
+    <header class="game-topbar">
+      <div class="topbar-left">
+        <button id="gameRoomCodeBtn" class="room-mini-pill" title="点击复制邀请链接">
+          💎 <span id="gameRoomCode">----</span>
+        </button>
+        <span class="final-pill hidden" id="finalRoundBadge">🔥 最后一轮</span>
+      </div>
+
+      <button type="button" class="turn-status" id="turnStatusBar"
+              aria-haspopup="dialog" aria-controls="orderModal" title="查看本轮行动顺序">
+        <span id="roundBadge">第 1 轮</span>
+        <span id="turnPosition"></span>
+        <span class="turn-dot"></span>
+        <span id="turnStatusText">正在同步对局...</span>
+        <span aria-hidden="true">▾</span>
+      </button>
+
+      <div class="topbar-right">
+        <button id="soundToggleBtn" class="icon-btn" title="开关音效" aria-label="开关音效">🔊</button>
+        <button id="openRulesBtn" class="btn btn-ghost btn-sm">规则</button>
+        <button id="toggleDrawerBtn" aria-label="聊天和日志" class="btn btn-ghost btn-sm">
+          💬 <span>聊天/日志</span> <span id="chatUnreadDot" class="unread-dot hidden"></span>
+        </button>
+        <button id="leaveGameBtn" class="btn btn-danger-ghost btn-sm">退出</button>
+      </div>
+    </header>
+
+    <main class="table-layout">
+      <!-- 主桌面区域：贵族 + 三级发展卡 + 筹码银行 -->
+      <section class="board-stage">
+        <div class="board-cards">
+          <!-- 贵族区 -->
+          <div class="nobles-strip">
+            <div class="section-label">
+              <span class="label-title">👑 贵族卡</span>
+              <span class="label-sub">永久折扣达标即自动来访（+3★）</span>
+            </div>
+            <div id="noblesRow" class="nobles-row"></div>
+          </div>
+
+          <!-- 发展卡市场（III -> II -> I） -->
+          <div class="market-wrap" id="marketWrap"></div>
+        </div>
+
+        <!-- 筹码银行 + 快捷拿取栏 -->
+        <div class="bank-panel panel">
+          <div class="mobile-summary">
+            <div id="handSummary"></div>
+            <button type="button" id="togglePlayersBtn" class="btn btn-ghost btn-sm"
+                    aria-controls="playersPanel" aria-expanded="false">商行与对手 ▴</button>
+          </div>
+          <div class="bank-head">
+            <div class="section-label">
+              <span class="label-title">🪙 宝石筹码银行</span>
+              <span class="label-sub" id="bankHint">选筹码时，蓝框会标出拿取后够买的牌</span>
+            </div>
+          </div>
+
+          <div class="bank-body">
+            <div id="gemBankRow" class="gem-bank-row"></div>
+            <div id="handAssets" class="asset-grid"></div>
+            <div class="gem-draft-bar" id="gemDraftBar">
+              <div class="draft-preview" id="draftPreview" aria-live="polite"></div>
+              <div class="draft-actions">
+                <button id="passTurnBtn" class="btn btn-ghost btn-sm hidden">跳过回合</button>
+                <button id="clearDraftBtn" class="btn btn-ghost btn-sm" disabled>清空</button>
+                <button id="confirmGemsBtn" class="btn btn-gold btn-sm" disabled>✓ 确认拿取</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 桌面右栏 / 手机切换视图：我的商行 + 对手商行 + 战况日志 -->
+      <aside class="players-stage" id="playersPanel">
+        <div id="myTableau" class="panel my-tableau"></div>
+        <div class="opponents-section">
+          <div class="section-label small">
+            <span class="label-title">🏛️ 其他宝石商人</span>
+            <span class="label-sub">每张发展卡永久抵 1 枚同色筹码</span>
+          </div>
+          <div id="opponentsList" class="opponents-list"></div>
+        </div>
+
+        <!-- 桌面端常驻日志与聊天面板（移动端可切换抽屉） -->
+        <div id="drawerBackdrop" class="drawer-backdrop hidden"></div>
+        <div class="panel side-feed" id="sideFeedPanel">
+          <div class="feed-tabs">
+            <button class="feed-tab active" data-tab="log">📜 战况日志</button>
+            <button class="feed-tab" data-tab="chat">💬 房间聊天 <span id="chatTabDot" class="unread-dot hidden"></span></button>
+            <button id="closeDrawerBtn" class="feed-close-btn" aria-label="关闭">✕</button>
+          </div>
+          <div id="logFeedBody" class="feed-body log-feed-body"></div>
+          <div id="chatFeedBody" class="feed-body chat-feed-body hidden">
+            <div id="gameChatList" class="chat-list game-chat-list"></div>
+            <form id="gameChatForm" class="chat-form">
+              <input id="gameChatInput" type="text" maxlength="120" placeholder="输入消息回车发送..." autocomplete="off" />
+              <button type="submit" class="btn btn-secondary btn-sm">发送</button>
+            </form>
+          </div>
+        </div>
+      </aside>
+    </main>
+  </div>
+
+  <!-- ==================== 弹窗：卡牌操作详情 ==================== -->
+  <div id="cardModal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-backdrop" data-close="cardModal"></div>
+    <div class="modal-box card-modal-box">
+      <button class="modal-close" data-close="cardModal" aria-label="关闭">✕</button>
+      <div id="cardModalContent"></div>
+    </div>
+  </div>
+
+  <!-- ==================== 弹窗：弃置多余筹码（>10枚） ==================== -->
+  <div id="discardModal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-backdrop"></div>
+    <div class="modal-box discard-modal-box">
+      <h2>⚠️ 筹码超过上限（10 枚）</h2>
+      <p id="discardPromptText" class="modal-sub">请选择需要返还给银行的筹码。</p>
+      <div id="discardPicker" class="discard-picker"></div>
+      <div class="modal-footer">
+        <span id="discardCounter" class="discard-counter">已选 0 / 0</span>
+        <button id="confirmDiscardBtn" class="btn btn-gold" disabled>确认返还银行</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== 弹窗：多贵族二选一 ==================== -->
+  <div id="nobleModal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-backdrop"></div>
+    <div class="modal-box noble-modal-box">
+      <h2>👑 贵族青睐 · 请择一接见</h2>
+      <p class="modal-sub">你同时满足了多位贵族的宝石要求！按标准规则每回合最多迎接 1 位贵族来访（+3 声望）。</p>
+      <div id="nobleChoiceList" class="noble-choice-list"></div>
+    </div>
+  </div>
+
+  <!-- ==================== 弹窗：终局结算 ==================== -->
+  <div id="settlementModal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-backdrop"></div>
+    <div class="modal-box settlement-modal-box">
+      <div class="trophy-badge">🏆</div>
+      <h2 id="settlementTitle">宝石交易会落幕</h2>
+      <p id="settlementSub" class="modal-sub">同分时购买发展卡更少者胜出</p>
+      <div class="settlement-stats">
+        <span id="settlementStatsText"></span>
+        <button type="button" class="link-btn" data-open-stats>胜率统计 ›</button>
+      </div>
+      <div id="rankingsList" class="rankings-list"></div>
+      <div class="modal-footer center">
+        <button id="rematchBtn" class="btn btn-gold btn-lg hidden">🔄 返回等待室 · 再来一局</button>
+        <span id="rematchGuestHint" class="guest-hint hidden">等待房主开启下一局...</span>
+        <button id="settlementLeaveBtn" class="btn btn-ghost">返回大厅</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="orderModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="orderTitle">
+    <div class="modal-backdrop" data-close="orderModal"></div>
+    <div class="modal-box order-box">
+      <button class="modal-close" data-close="orderModal" aria-label="关闭">✕</button>
+      <h2 id="orderTitle">行动顺序</h2>
+      <p class="modal-sub" id="orderSummary"></p>
+      <ol id="turnOrder"></ol>
+      <div class="modal-footer center">
+        <button type="button" class="btn btn-ghost" data-open-stats>查看胜率统计</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="statsModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="statsTitle">
+    <div class="modal-backdrop" data-close="statsModal"></div>
+    <div class="modal-box stats-box">
+      <button class="modal-close" data-close="statsModal" aria-label="关闭">✕</button>
+      <h2 id="statsTitle">胜率统计</h2>
+      <p class="modal-sub">只统计开局时至少有两名真人且已结算的对局。战绩按真人昵称合并，并列第一均记胜。</p>
+      <div class="stats-controls">
+        <input id="statsFilter" type="search" placeholder="搜索昵称" aria-label="搜索昵称" autocomplete="off">
+        <button type="button" id="refreshStats" class="btn btn-ghost btn-sm">刷新</button>
+      </div>
+      <div id="statsMessage" role="status"></div>
+      <div class="stats-list" id="statsList">
+        <table aria-label="各昵称胜率">
+          <thead><tr><th>昵称</th><th>对局</th><th>胜场</th><th>胜率</th></tr></thead>
+          <tbody id="statsRows"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== 弹窗：30 秒速查规则 ==================== -->
+  <div id="rulesModal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-backdrop" data-close="rulesModal"></div>
+    <div class="modal-box rules-modal-box">
+      <button class="modal-close" data-close="rulesModal" aria-label="关闭">✕</button>
+      <h2>📖 《璀璨宝石》标准版 30 秒速查</h2>
+      <div class="rules-content">
+        <section class="rule-block" data-topic="turn">
+          <h3>什么时候轮到我？</h3>
+          <p>开局随机选先手，按座次依次行动。每人行动一次算一轮。点顶部轮次条能看顺序，显示<strong>「轮到你行动」</strong>时，从拿筹码、预留牌、买牌中选一项。没有合法行动时才能跳过。</p>
+        </section>
+        <section class="rule-block" data-topic="win">
+          <h3>怎样获胜？</h3>
+          <p>买发展卡和吸引贵族都能赚声望（★）。有人达到<strong>15★</strong>，本轮剩下的人依次行动，然后分高者胜。若最后一位玩家触发，直接结算。</p>
+          <p>同分时，买下的发展卡更少者胜。预留牌和贵族不计入张数。仍相同就并列获胜。</p>
+        </section>
+        <section class="rule-block" data-topic="card">
+          <h3>发展卡怎么看？</h3>
+          <p>牌底是价格，左上是声望分，圆点代表 0 分。右上宝石表示<strong>永久折扣</strong>，以后每次买牌都能少付 1 枚该颜色的筹码。同色折扣可以叠加。</p>
+        </section>
+        <section class="rule-block" data-topic="take">
+          <h3>筹码怎么拿？</h3>
+          <p>从银行选<strong>3 种颜色各 1 枚</strong>，若只剩 1～2 种颜色，就每种各拿 1 枚。也可以连点一种颜色拿<strong>同色 2 枚</strong>，拿之前该色至少要有 4 枚。两种拿法都不能拿黄金。</p>
+          <p>回合结束时最多留 10 枚，黄金也算。超出就任选筹码退还银行，刚拿到的也能退。</p>
+        </section>
+        <section class="rule-block" data-topic="reserve">
+          <h3>怎么预留？黄金从哪来？</h3>
+          <p>点桌上的明牌选预留，或点任意牌库盲留顶牌。盲留的牌只有你能看。银行有黄金时拿 1 枚，没有也可以预留。</p>
+          <p>最多同时预留 <strong>3 张</strong>，只有自己能买。预留后不能丢弃，买下才有折扣和分数。</p>
+        </section>
+        <section class="rule-block" data-topic="buy">
+          <h3>买牌要付多少？</h3>
+          <p>从桌面或自己的预留区选 1 张牌。按颜色先减掉已有的发展卡折扣，再把剩余费用付给银行。每枚<strong>黄金</strong>可替代任意 1 枚彩色筹码，有同色筹码也可选用黄金。</p>
+        </section>
+        <section class="rule-block" data-topic="noble">
+          <h3>贵族怎样来访？</h3>
+          <p>桌上的人物牌是贵族。回合末，买下的发展卡达到其颜色和张数要求，就能免费获得这位贵族和 <strong>3★</strong>。不用交出卡或筹码，也不占一次行动。</p>
+          <p>每回合最多来 1 位，满足多位时任选 1 位。筹码、黄金和预留牌都不计入条件。</p>
+        </section>
+        <section class="rule-block" data-topic="setup">
+          <h3>不同人数怎么摆牌？</h3>
+          <p>2、3、4 人局每种彩色筹码分别为 4、5、7 枚，黄金始终 5 枚。贵族比玩家多 1 位。一级、二级、三级牌库各有 40、30、20 张发展卡，各翻开 4 张。买走或预留明牌后从同级牌库补齐，抽空为止。</p>
+        </section>
+      </div>
+    </div>
+  </div>
+
+  <!-- 单人教学始终使用本地练习数据，不创建房间。 -->
+  <dialog id="guideDialog" aria-labelledby="guideTitle">
+    <div class="guide-head">
+      <strong>教学模式</strong>
+      <span id="guideProgress"></span>
+      <button type="button" id="guideLookup" class="btn btn-ghost btn-sm" aria-controls="guideBook" aria-expanded="false">查规则</button>
+      <button type="button" class="btn btn-ghost btn-sm" id="guideExit">退出教学</button>
+    </div>
+    <div class="guide-track" aria-hidden="true"><span id="guideBar"></span></div>
+    <div id="guideLesson">
+      <div id="guideTurn" class="lesson-turn hidden"></div>
+      <div class="guide-instruction" aria-live="polite">
+        <h2 id="guideTitle" tabindex="-1"></h2>
+        <p id="guideText"></p>
+      </div>
+      <div id="guideBoard"></div>
+      <div id="guideFeedback" role="status"></div>
+    </div>
+    <section id="guideBook" class="hidden" aria-label="规则速查">
+      <h2 id="guideBookTitle" tabindex="-1">规则速查</h2>
+      <div id="guideTopics"></div>
+      <button type="button" id="guideResume" class="btn btn-gold">返回教学</button>
+    </section>
+    <div class="guide-actions">
+      <button type="button" id="guideBack" class="btn btn-ghost">上一步</button>
+      <button type="button" id="guideConfirm" class="btn btn-gold">确认拿取</button>
+    </div>
+  </dialog>
+
+  <script src="audio.js?v=20261224a"></script>
+  <script src="vfx.js?v=20261224a"></script>
+  <script src="card-art.js?v=20261224a"></script>
+  <script src="tutorial.js?v=20261224a"></script>
+  <script src="app.js?v=20261224a"></script>
+</body>
+</html>

@@ -1,0 +1,14 @@
+{
+  "name": "splendor-web",
+  "version": "1.0.0",
+  "description": "《璀璨宝石》Splendor 2-4人标准版联机 Web 桌游",
+  "main": "server/index.js",
+  "scripts": {
+    "start": "node server/index.js",
+    "test": "node test/winStats.test.js && node test/auth.test.js"
+  },
+  "dependencies": {
+    "express": "^4.21.2",
+    "ws": "^8.18.0"
+  }
+}

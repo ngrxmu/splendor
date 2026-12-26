@@ -369,7 +369,7 @@ test('OpenPlayYard 纯真人上报：仅纯真人实名对局上报；含 AI / �
     { user_id: '101', is_winner: true, score: 16, is_bot: false }
   );
 
-  // 2) 含 AI 机器人开局的对局：绝不上报 OPY
+  // 2) 2 真人 + AI 补位开局的对局：仍应为 2 名真人上报 OPY
   const { code: codeAi } = rm.createRoom('cC', '卡罗尔', { userId: '303', username: 'carol', nickname: '卡罗尔' });
   rm.joinRoom('cD', '大卫', codeAi, { userId: '404', username: 'dave', nickname: '大卫' });
   rm.addBot('cC');
@@ -383,9 +383,11 @@ test('OpenPlayYard 纯真人上报：仅纯真人实名对局上报；含 AI / �
   roomAi.game.players[roomAi.game.currentPlayerIndex].points = 15;
   assert.equal(rm.handleGameAction('cC', { type: 'TAKE_GEMS', gems: ['white', 'blue', 'green'] }).ok, true);
   await pause(60);
-  assert.equal(received.length, 1, 'Match with AI bot must NOT be reported to OPY');
+  assert.equal(received.length, 2, 'Match with >=2 humans + AI bot MUST report human accounts to OPY');
+  assert.equal(received[1].has_ai, true);
+  assert.equal(received[1].players.length, 2);
 
-  // 3) 中途有玩家离开触发 AI 托管：绝不上报 OPY
+  // 3) 中途有玩家离开触发 AI 托管：仍按原 2 名真人账号上报 OPY
   const { code: codeAuto } = rm.createRoom('cE', '伊娃', { userId: '505', username: 'eva', nickname: '伊娃' });
   rm.joinRoom('cF', '弗兰克', codeAuto, { userId: '606', username: 'frank', nickname: '弗兰克' });
   assert.equal(rm.startGame('cE').ok, true);
@@ -400,12 +402,27 @@ test('OpenPlayYard 纯真人上报：仅纯真人实名对局上报；含 AI / �
   roomAuto.game.players[1].points = 15;
   assert.equal(rm.handleGameAction('cE', { type: 'TAKE_GEMS', gems: ['white', 'blue', 'green'] }).ok, true);
   await pause(60);
-  assert.equal(received.length, 1, 'Match with mid-game AI takeover must NOT be reported to OPY');
+  assert.equal(received.length, 3, 'Match with >=2 humans and mid-game AI takeover MUST still report to OPY');
+  assert.equal(received[2].players.length, 2);
 
-  // 4) OPY_DISABLE_REPORT=1 时禁止上报
+  // 4) 单人 + AI 练手局（仅 1 名真人）：不上报 OPY
+  const { code: codeSolo } = rm.createRoom('cS', '独行侠', { userId: '808', username: 'solo_s', nickname: '独行侠' });
+  rm.addBot('cS');
+  assert.equal(rm.startGame('cS').ok, true);
+  const roomSolo = rm.rooms.get(codeSolo);
+  rm.clearBotTimer(roomSolo);
+  roomSolo.game.players.sort((a, b) => Number(a.id === 'cS') - Number(b.id === 'cS'));
+  roomSolo.game.currentPlayerIndex = 1;
+  roomSolo.game.finalRound = true;
+  roomSolo.game.players[1].points = 15;
+  assert.equal(rm.handleGameAction('cS', { type: 'TAKE_GEMS', gems: ['white', 'blue', 'green'] }).ok, true);
+  await pause(60);
+  assert.equal(received.length, 3, 'Solo 1-human + AI match must NOT be reported to OPY');
+
+  // 5) OPY_DISABLE_REPORT=1 时禁止上报
   process.env.OPY_DISABLE_REPORT = '1';
   const { code: codeDis } = rm.createRoom('cG', '格蕾丝', { userId: '707', username: 'grace', nickname: '格蕾丝' });
-  rm.joinRoom('cH', '海伦', codeDis, { userId: '808', username: 'helen', nickname: '海伦' });
+  rm.joinRoom('cH', '海伦', codeDis, { userId: '909', username: 'helen', nickname: '海伦' });
   assert.equal(rm.startGame('cG').ok, true);
   const roomDis = rm.rooms.get(codeDis);
   roomDis.game.players.sort((a, b) => a.id.localeCompare(b.id));
@@ -414,5 +431,5 @@ test('OpenPlayYard 纯真人上报：仅纯真人实名对局上报；含 AI / �
   roomDis.game.players[0].points = 15;
   assert.equal(rm.handleGameAction('cH', { type: 'TAKE_GEMS', gems: ['white', 'blue', 'green'] }).ok, true);
   await pause(60);
-  assert.equal(received.length, 1, 'OPY_DISABLE_REPORT=1 must suppress reporting');
+  assert.equal(received.length, 3, 'OPY_DISABLE_REPORT=1 must suppress reporting');
 });
